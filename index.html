@@ -406,6 +406,8 @@
         <option value="1080x1350">1080 × 1350 (Instagram)</option>
       </select>
       <label>JPG quality</label><div class="rangeRow"><input type="range" id="mQ" min="60" max="100"><output id="mQV"></output></div>
+      <label>File name <small style="opacity:.7">(blank = automatic)</small></label>
+      <div class="rangeRow" style="align-items:center"><input type="text" id="mFname" spellcheck="false" autocomplete="off"><span style="opacity:.7">.jpg</span></div>
       <div style="height:10px"></div>
       <button class="big" id="mExportOne">EXPORT THIS PHOTO</button>
       <div style="height:8px"></div>
@@ -2676,7 +2678,7 @@ function renderTplList() {
     const need = !T.calib || (T.view === 'front' && !T.cmask);
     d.innerHTML = `<input type="checkbox" ${M.include[T.id] !== false ? 'checked' : ''} title="Include in Export checked"><img src="${T.thumb}"><div class="nm"><b>${esc(T.color)}</b> <span class="badge">${T.view.toUpperCase()}</span>${need ? ' <span class="warnDot" title="Setup not finished">●</span>' : ''}<br><small>${esc(T.name)}</small></div><button data-a="del" title="Remove">✕</button>`;
     d.addEventListener('click', async e => {
-      if (e.target.type === 'checkbox') { M.include[T.id] = e.target.checked; saveM(); return; }
+      if (e.target.type === 'checkbox') { M.include[T.id] = e.target.checked; saveM(); updExpInfo(); return; }
       if (e.target.dataset.a === 'del') {
         if (await modal('Remove blank', `Remove <b>${esc(T.color)} ${T.view}</b> from the library?`, [['Cancel'], ['Remove', true]])) {
           TPLS = TPLS.filter(t => t !== T); await safe(() => DB.del(T.id)); if (M.sel === T.id) M.sel = TPLS[0]?.id || null; saveM(); renderTplList(); selectTpl(M.sel);
@@ -2688,7 +2690,7 @@ function renderTplList() {
   }
 }
 async function selectTpl(id) {
-  M.sel = id; saveM(); renderTplList(); renderSetup(); renderPlace(); renderArtSlots();
+  M.sel = id; saveM(); renderTplList(); renderSetup(); renderPlace(); renderArtSlots(); updExpInfo();
   const T = curT(); if (T) { await ensureLoaded(T); } M.zoom = 'fit'; setActive('[data-mzoom]', 'fit'); await doRender();
 }
 function renderSetup() {
@@ -2823,7 +2825,12 @@ async function exportBlob(T) {
   const fin = (crop.width === ow && crop.height === oh) ? crop : scaleCanvas(crop, ow, oh);
   return new Promise(res => fin.toBlob(res, 'image/jpeg', M.exp.q / 100));
 }
-const fileName = T => `${slug(M.design)}-${slug(T.color).toLowerCase()}-${T.view}.jpg`;
+const autoName = T => `${slug(M.design)}-${slug(T.color).toLowerCase()}-${T.view}`;
+// user-typed name: keep letters/digits/spaces and . _ - ( ) — drop anything a file system or the desktop app could choke on
+const cleanName = s => String(s || '').replace(/\.jpe?g$/i, '').replace(/[^\p{L}\p{N} ._()\-]+/gu, '').replace(/\s+/g, ' ').trim().replace(/^\.+/, '');
+const userName = () => cleanName($('mFname').value);
+// single export: typed name as-is. ZIP with several blanks: typed name + color + view so files don't collide.
+const fileName = (T, many) => { const u = userName(); return (u ? (many ? `${u}-${slug(T.color).toLowerCase()}-${T.view}` : u) : autoName(T)) + '.jpg'; };
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 async function zip(files) { // store-only ZIP (JPGs are already compressed)
   const enc = new TextEncoder(), parts = [], central = []; let off = 0;
@@ -2843,13 +2850,21 @@ $('mExportAll').addEventListener('click', async () => {
   const list = TPLS.filter(t => M.include[t.id] !== false); if (!list.length) return;
   const files = [];
   try {
-    for (let i = 0; i < list.length; i++) { busy(true, `Rendering ${i + 1} of ${list.length}…`); await new Promise(r => setTimeout(r, 20)); files.push({ name: fileName(list[i]), blob: await exportBlob(list[i]) }); }
-    busy(true, 'Zipping…'); download(await zip(files), `${slug(M.design)}-mockups.zip`);
+    const many = list.length > 1;
+    for (let i = 0; i < list.length; i++) { busy(true, `Rendering ${i + 1} of ${list.length}…`); await new Promise(r => setTimeout(r, 20)); files.push({ name: fileName(list[i], many), blob: await exportBlob(list[i]) }); }
+    busy(true, 'Zipping…'); download(await zip(files), `${userName() || slug(M.design)}-mockups.zip`);
   } finally { busy(false); }
 });
 $('mSize').value = M.exp.size; $('mSize').addEventListener('change', e => { M.exp.size = e.target.value; saveM(); updExpInfo(); });
 $('mQ').value = M.exp.q; $('mQV').textContent = M.exp.q; $('mQ').addEventListener('input', e => { M.exp.q = +e.target.value; $('mQV').textContent = e.target.value; saveM(); });
-function updExpInfo() { const n = TPLS.filter(t => M.include[t.id] !== false).length; $('mExportInfo').innerHTML = `Names like <b>${esc(slug(M.design))}-black-back.jpg</b>. ${n} blank${n === 1 ? '' : 's'} checked for the ZIP.`; }
+function updExpInfo() {
+  const list = TPLS.filter(t => M.include[t.id] !== false), n = list.length, T = curT(), u = userName();
+  $('mFname').placeholder = T ? autoName(T) : slug(M.design);
+  const one = T ? `This photo: <b>${esc(fileName(T))}</b>.` : '';
+  const zipEx = n > 1 ? ` ZIP names like <b>${esc(fileName(list[0], true))}</b>.` : '';
+  $('mExportInfo').innerHTML = `${one}${zipEx} ${n} blank${n === 1 ? '' : 's'} checked for the ZIP.`;
+}
+$('mFname').addEventListener('input', updExpInfo);
 $('mDesign').value = M.design; $('mDesign').addEventListener('input', e => { M.design = e.target.value; saveM(); updExpInfo(); });
 
 /* ---------- mode switching + hand-off from Print Prep ---------- */
