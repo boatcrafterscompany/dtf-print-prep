@@ -2676,9 +2676,10 @@ function renderTplList() {
   for (const T of sorted) {
     const d = document.createElement('div'); d.className = 'tpl' + (T.id === M.sel ? ' sel' : '');
     const need = !T.calib || (T.view === 'front' && !T.cmask);
-    d.innerHTML = `<input type="checkbox" ${M.include[T.id] !== false ? 'checked' : ''} title="Include in Export checked"><img src="${T.thumb}"><div class="nm"><b>${esc(T.color)}</b> <span class="badge">${T.view.toUpperCase()}</span>${need ? ' <span class="warnDot" title="Setup not finished">●</span>' : ''}<br><small>${esc(T.name)}</small></div><button data-a="del" title="Remove">✕</button>`;
+    d.innerHTML = `<input type="checkbox" ${M.include[T.id] !== false ? 'checked' : ''} title="Include in Export checked"><img src="${T.thumb}"><div class="nm"><b>${esc(T.color)}</b> <span class="badge">${T.view.toUpperCase()}</span>${need ? ' <span class="warnDot" title="Setup not finished">●</span>' : ''}<br><small>${esc(T.name)}</small></div><button data-a="ren" title="Rename (color, front/back, label)">✎</button><button data-a="del" title="Remove">✕</button>`;
     d.addEventListener('click', async e => {
       if (e.target.type === 'checkbox') { M.include[T.id] = e.target.checked; saveM(); updExpInfo(); return; }
+      if (e.target.dataset.a === 'ren') { await renameTpl(T); return; }
       if (e.target.dataset.a === 'del') {
         if (await modal('Remove blank', `Remove <b>${esc(T.color)} ${T.view}</b> from the library?`, [['Cancel'], ['Remove', true]])) {
           TPLS = TPLS.filter(t => t !== T); await safe(() => DB.del(T.id)); if (M.sel === T.id) M.sel = TPLS[0]?.id || null; saveM(); renderTplList(); selectTpl(M.sel);
@@ -2688,6 +2689,26 @@ function renderTplList() {
     });
     L.appendChild(d);
   }
+}
+async function renameTpl(T) {
+  const body = `<label>Color (used in file names)</label><input type="text" id="rnColor" value="${esc(T.color)}" spellcheck="false" autocomplete="off">
+    <label>View</label><select id="rnView"><option value="back"${T.view === 'back' ? ' selected' : ''}>Back</option><option value="front"${T.view === 'front' ? ' selected' : ''}>Front</option></select>
+    <label>Label</label><input type="text" id="rnName" value="${esc(T.name)}" spellcheck="false" autocomplete="off">
+    <div class="hint" id="rnHint" style="margin-top:8px"></div>`;
+  const p = modal('Rename blank', body, [['Cancel'], ['Save', true]]);
+  const hint = () => { const c = slug($('rnColor').value).toLowerCase(); $('rnHint').innerHTML = `Exports as <b>${esc(slug(M.design))}-${esc(c)}-${$('rnView').value}.jpg</b>` + ($('rnView').value !== T.view ? '<br>Changing front/back moves the print to that side. Check the collar point and setup after.' : ''); };
+  ['rnColor', 'rnView'].forEach(id => $(id).addEventListener('input', hint)); hint();
+  const keys = e => { if (e.key === 'Enter') $('mBtns').lastChild.click(); else if (e.key === 'Escape') $('mBtns').firstChild.click(); };
+  $('mBody').addEventListener('keydown', keys);
+  setTimeout(() => { $('rnColor').focus(); $('rnColor').select(); }, 0);
+  const ok = await p; $('mBody').removeEventListener('keydown', keys);
+  if (!ok) return;
+  const color = $('rnColor').value.trim().replace(/\s+/g, ' '), view = $('rnView').value, name = $('rnName').value.trim();
+  if (color) T.color = color.toLowerCase();
+  if (name) T.name = name;
+  T.view = view;
+  await persist(T); saveM(); renderTplList();
+  if (M.sel === T.id) await selectTpl(T.id); else updExpInfo();
 }
 async function selectTpl(id) {
   M.sel = id; saveM(); renderTplList(); renderSetup(); renderPlace(); renderArtSlots(); updExpInfo();
